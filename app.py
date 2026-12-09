@@ -37,7 +37,7 @@ if page == "Daftar belanja":
 
 elif page == "Tagihan":
     with st.form("bill", clear_on_submit=True):
-        name = st.selectbox("Jenis tagihan", ["Air", "Listrik", "Internet"])
+        name = st.selectbox("Jenis tagihan", ["Air", "Listrik", "Internet 1", "Internet 2"])
         due = st.date_input("Jatuh tempo")
         amount = st.number_input("Nominal (Rp)", min_value=0, step=1000)
         if st.form_submit_button("Catat tagihan"):
@@ -105,11 +105,32 @@ else:
                 st.warning("Isi nama dan harga barang.")
     for index, (name, qty, price) in enumerate(cart):
         st.write(f"{name} · {qty:g} × {rupiah(price)} = {rupiah(subtotal(qty, price))}")
+        if st.button("Edit barang", key=f"edit_cart_{index}"):
+            st.session_state.cart_edit = index
         if st.button("Hapus dari keranjang", key=f"remove{index}"):
             cart.pop(index)
+            st.session_state.pop("cart_edit", None)
             st.rerun()
+        if st.session_state.get("cart_edit") == index:
+            with st.form(f"cart_edit_{index}"):
+                edited_name = st.text_input("Nama barang", value=name, max_chars=100).strip()
+                edited_qty = st.number_input(
+                    "Jumlah satuan", min_value=0.001, value=qty, step=1.0, format="%.3f"
+                )
+                edited_price = st.number_input("Harga satuan (Rp)", min_value=1, value=price, step=100)
+                save_edit = st.form_submit_button("Simpan perubahan")
+                cancel_edit = st.form_submit_button("Batal")
+                if save_edit:
+                    if edited_name:
+                        cart[index] = (edited_name, edited_qty, edited_price)
+                        st.session_state.pop("cart_edit", None)
+                        st.rerun()
+                    st.warning("Isi nama barang.")
+                if cancel_edit:
+                    st.session_state.pop("cart_edit", None)
+                    st.rerun()
     st.metric("Total keranjang", rupiah(sum(subtotal(q, p) for _, q, p in cart)))
-    if st.button("Simpan kunjungan", disabled=not cart):
+    if st.button("Simpan kunjungan", disabled=not cart or "cart_edit" in st.session_state):
         with database() as db:
             added = db.execute(
                 "INSERT INTO visits(id, saved) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
@@ -118,6 +139,7 @@ else:
             if added.rowcount:
                 db.executemany("INSERT INTO items(visit,name,qty,price) VALUES (?,?,?,?)", [(visit, *row) for row in cart])
         cart.clear()
+        st.session_state.pop("cart_edit", None)
         st.session_state.visit = str(uuid.uuid4())
         st.rerun()
     st.subheader("Riwayat kunjungan")
