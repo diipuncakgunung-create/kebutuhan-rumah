@@ -1,0 +1,134 @@
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+import uuid
+
+import streamlit as st
+from storage import database, initialize, read, write
+
+st.set_page_config(page_title="Kebutuhan Rumah", page_icon="🏠")
+
+
+def rupiah(value):
+    return "Rp" + f"{value:,}".replace(",", ".")
+
+
+def subtotal(qty, price):
+    return int((Decimal(str(qty)) * price).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+initialize()
+
+page = st.radio("Menu", ["Daftar belanja", "Kalkulator swalayan", "Tagihan", "Rekap"], horizontal=True)
+st.button("Perbarui tampilan")
+if page == "Daftar belanja":
+    with st.form("shop", clear_on_submit=True):
+        name = st.text_input("Barang", max_chars=100).strip()
+        qty = st.text_input("Jumlah", placeholder="Misalnya 5 kg").strip()
+        if st.form_submit_button("Tambah ke daftar"):
+            if name and qty:
+                write("INSERT INTO shopping(name, qty) VALUES (?,?)", (name, qty))
+            else:
+                st.warning("Isi nama barang dan jumlahnya.")
+    for ident, name, qty, bought in read("SELECT * FROM shopping ORDER BY bought, id"):
+        st.write(f"{'✓' if bought else '○'} {name} · {qty}")
+        if st.button("Batalkan centang" if bought else "Tandai dibeli", key=f"shop{ident}"):
+            write("UPDATE shopping SET bought=? WHERE id=?", (1-bought, ident))
+            st.rerun()
+
+elif page == "Tagihan":
+    with st.form("bill", clear_on_submit=True):
+        name = st.selectbox("Jenis tagihan", ["Air", "Listrik", "Internet"])
+        due = st.date_input("Jatuh tempo")
+        amount = st.number_input("Nominal (Rp)", min_value=0, step=1000)
+        if st.form_submit_button("Catat tagihan"):
+            if amount > 0:
+                write("INSERT INTO bills(name,due,amount) VALUES (?,?,?)", (name, due.isoformat(), amount))
+            else:
+                st.warning("Isi nominal tagihan.")
+    rows = read("SELECT * FROM bills ORDER BY paid, due, id")
+    st.metric("Total masih harus dibayar", rupiah(sum(row[3] for row in rows if not row[4])))
+    for ident, name, due, amount, paid in rows:
+        deadline = date.fromisoformat(due)
+        status = "Lunas" if paid else ("Lewat jatuh tempo" if deadline < date.today() else "Belum dibayar")
+        st.write(f"{name} · {rupiah(amount)} · {status}")
+        st.caption("Jatuh tempo " + deadline.strftime("%d/%m/%Y"))
+        if st.button("Batalkan lunas" if paid else "Tandai lunas", key=f"bill{ident}"):
+            write("UPDATE bills SET paid=? WHERE id=?", (1-paid, ident))
+            st.rerun()
+elif page == "Rekap":
+    visits = read("""
+        SELECT visits.saved, items.qty, items.price
+        FROM visits JOIN items ON items.visit = visits.id
+        ORDER BY visits.saved DESC, items.id
+    """)
+    bills = read("SELECT due, amount, paid FROM bills")
+    current_month = date.today().isoformat()[:7]
+    months = {current_month}
+    months.update(saved[:7] for saved, _, _ in visits)
+    months.update(due[:7] for due, _, _ in bills)
+    month = st.selectbox(
+        "Bulan rekap",
+        [current_month, *sorted(months - {current_month}, reverse=True)],
+        format_func=lambda value: f"{value[5:]}/{value[:4]}",
+    )
+    shopping_total = sum(subtotal(qty, price) for saved, qty, price in visits if saved[:7] == month)
+    month_bills = [(amount, paid) for due, amount, paid in bills if due[:7] == month]
+    paid_total = sum(amount for amount, paid in month_bills if paid)
+    unpaid_total = sum(amount for amount, paid in month_bills if not paid)
+
+    st.metric("Belanja tersimpan", rupiah(shopping_total))
+    st.metric("Tagihan lunas", rupiah(paid_total))
+    st.metric("Tagihan belum dibayar", rupiah(unpaid_total))
+    st.caption("Belanja dihitung dari tanggal kunjungan. Tagihan dihitung dari tanggal jatuh tempo.")
+
+else:
+    cart = st.session_state.setdefault("cart", [])
+    visit = st.session_state.setdefault("visit", str(uuid.uuid4()))
+    history = read("SELECT name, price FROM items ORDER BY id DESC")
+    known = {}
+    for name, price in history:
+        known.setdefault(name.casefold(), (name, price))
+    for (name,) in read("SELECT name FROM shopping ORDER BY id DESC"):
+        known.setdefault(name.casefold(), (name, None))
+    selected = st.selectbox("Pilih barang", [None, *known], format_func=lambda k: known[k][0] if k else "Barang baru")
+    name = known[selected][0] if selected else st.text_input("Nama barang baru", max_chars=100).strip()
+    old = known.get(name.casefold(), (None, None))[1]
+    if old is not None:
+        st.caption("Harga terakhir per satuan " + rupiah(old))
+    with st.form("item"):
+        qty = st.number_input("Jumlah satuan", min_value=0.001, value=1.0, step=1.0, format="%.3f")
+        price = st.number_input("Harga satuan hari ini (Rp)", min_value=0, value=old or 0, step=100, key="price_"+name.casefold())
+        if st.form_submit_button("Masukkan ke keranjang"):
+            if name and price > 0:
+                cart.append((name, qty, price))
+            else:
+                st.warning("Isi nama dan harga barang.")
+    for index, (name, qty, price) in enumerate(cart):
+        st.write(f"{name} · {qty:g} × {rupiah(price)} = {rupiah(subtotal(qty, price))}")
+        if st.button("Hapus dari keranjang", key=f"remove{index}"):
+            cart.pop(index)
+            st.rerun()
+    st.metric("Total keranjang", rupiah(sum(subtotal(q, p) for _, q, p in cart)))
+    if st.button("Simpan kunjungan", disabled=not cart):
+        with database() as db:
+            added = db.execute(
+                "INSERT INTO visits(id, saved) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
+                (visit, datetime.now().isoformat(timespec="seconds")),
+            )
+            if added.rowcount:
+                db.executemany("INSERT INTO items(visit,name,qty,price) VALUES (?,?,?,?)", [(visit, *row) for row in cart])
+        cart.clear()
+        st.session_state.visit = str(uuid.uuid4())
+        st.rerun()
+    st.subheader("Riwayat kunjungan")
+    for ident, saved in read("""
+        SELECT visits.id, visits.saved
+        FROM visits LEFT JOIN items ON items.visit = visits.id
+        GROUP BY visits.id, visits.saved
+        ORDER BY visits.saved DESC, COALESCE(MAX(items.id), 0) DESC, visits.id
+    """):
+        rows = read("SELECT name,qty,price FROM items WHERE visit=? ORDER BY id", (ident,))
+        total = sum(subtotal(q, p) for _, q, p in rows)
+        with st.expander(f"{datetime.fromisoformat(saved):%d/%m/%Y %H:%M} · {rupiah(total)}"):
+            for name, qty, price in rows:
+                st.write(f"{name} · {qty:g} × {rupiah(price)} = {rupiah(subtotal(qty, price))}")
