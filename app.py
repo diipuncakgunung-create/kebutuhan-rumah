@@ -47,6 +47,13 @@ if page == "Daftar belanja":
             padding-inline: 0.625rem;
             white-space: nowrap;
         }
+        .st-key-shopping_list .stButton button p {
+            font-size: 1.125rem;
+        }
+        .st-key-shopping_list [data-baseweb="checkbox"]:has(input:checked) > :first-child {
+            background-color: #15803d;
+            border-color: #15803d;
+        }
         </style>
     """)
     with st.form("shop", clear_on_submit=True, border=False):
@@ -59,7 +66,7 @@ if page == "Daftar belanja":
     shopping = read("SELECT id, name, bought FROM shopping ORDER BY bought, id")
     with st.container(key="shopping_list", border=bool(shopping)):
         for ident, name, bought in shopping:
-            item, edit = st.columns([5, 1], vertical_alignment="center")
+            item, edit, remove = st.columns([5, 1, 1], vertical_alignment="center")
             checkbox_key = f"shopping_bought_{ident}"
             st.session_state[checkbox_key] = bool(bought)
             item.checkbox(
@@ -68,9 +75,13 @@ if page == "Daftar belanja":
                 on_change=update_shopping_check,
                 args=(ident, checkbox_key),
             )
-            if edit.button("Edit", key=f"edit_shop_{ident}", help=f"Edit {name}"):
-                st.session_state.shop_edit = ident
-            if st.session_state.get("shop_edit") == ident:
+            if edit.button("✎", key=f"edit_shop_{ident}", help=f"Ubah nama {name}"):
+                st.session_state.shopping_action = ("edit", ident)
+            if remove.button("×", key=f"remove_shop_{ident}", help=f"Hapus {name}"):
+                st.session_state.shopping_action = ("remove", ident, name)
+
+            action = st.session_state.get("shopping_action")
+            if action == ("edit", ident):
                 with st.form(f"shop_edit_{ident}"):
                     edited_name = st.text_input("Nama barang", value=name, max_chars=100).strip()
                     save_edit = st.form_submit_button("Simpan perubahan")
@@ -78,11 +89,21 @@ if page == "Daftar belanja":
                     if save_edit:
                         if edited_name:
                             write("UPDATE shopping SET name=? WHERE id=?", (edited_name, ident))
-                            st.session_state.pop("shop_edit", None)
+                            st.session_state.pop("shopping_action", None)
                             st.rerun()
                         st.warning("Isi nama barang.")
                     if cancel_edit:
-                        st.session_state.pop("shop_edit", None)
+                        st.session_state.pop("shopping_action", None)
+                        st.rerun()
+            elif action == ("remove", ident, name):
+                with st.form(f"shop_remove_{ident}"):
+                    st.write(f"Hapus {name} dari daftar belanja?")
+                    confirm_remove = st.form_submit_button("Hapus barang", type="primary")
+                    cancel_remove = st.form_submit_button("Batal")
+                    if confirm_remove:
+                        write("DELETE FROM shopping WHERE id=? AND name=?", (ident, name))
+                    if confirm_remove or cancel_remove:
+                        st.session_state.pop("shopping_action", None)
                         st.rerun()
 
 elif page == "Tagihan":
