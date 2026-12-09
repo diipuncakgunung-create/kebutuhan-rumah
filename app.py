@@ -23,11 +23,30 @@ def update_shopping_check(ident, checkbox_key):
 
 initialize()
 
+st.html("""
+    <style>
+    [data-testid="stRadio"] [data-testid="stRadioOption"][data-selected] > div > div:first-child,
+    [data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-of-type {
+        background-color: #1d4ed8;
+        border-color: #1d4ed8;
+    }
+    </style>
+""")
 page = st.radio("Menu", ["Daftar belanja", "Kalkulator swalayan", "Tagihan", "Rekap"], horizontal=True)
 st.button("Perbarui tampilan")
 if page == "Daftar belanja":
     st.html("""
         <style>
+        .st-key-shopping_add .stFormSubmitButton button {
+            background-color: #1d4ed8;
+            border-color: #1d4ed8;
+            color: white;
+        }
+        .st-key-shopping_add .stFormSubmitButton button:hover,
+        .st-key-shopping_add .stFormSubmitButton button:active {
+            background-color: #1e40af;
+            border-color: #1e40af;
+        }
         .st-key-shopping_list [data-testid="stHorizontalBlock"] {
             flex-wrap: nowrap;
             gap: 0.5rem;
@@ -50,27 +69,28 @@ if page == "Daftar belanja":
         .st-key-shopping_list .stButton button p {
             font-size: 1.125rem;
         }
+        .st-key-shopping_list [data-testid="stCheckbox"] label[data-selected] > div:has(> svg),
         .st-key-shopping_list [data-baseweb="checkbox"]:has(input:checked) > :first-child {
-            background-color: #15803d;
-            border-color: #15803d;
+            background-color: #1d4ed8;
+            border-color: #1d4ed8;
         }
         </style>
     """)
-    with st.form("shop", clear_on_submit=True, border=False):
+    with st.container(key="shopping_add"), st.form("shop", clear_on_submit=True, border=False):
         name = st.text_input("Barang", max_chars=100).strip()
         if st.form_submit_button("Tambah barang", type="primary"):
             if name:
                 write("INSERT INTO shopping(name) VALUES (?)", (name,))
             else:
                 st.warning("Isi nama barang.")
-    shopping = read("SELECT id, name, bought FROM shopping ORDER BY bought, id")
+    shopping = read("SELECT id, name, bought FROM shopping ORDER BY id")
     with st.container(key="shopping_list", border=bool(shopping)):
-        for ident, name, bought in shopping:
+        for number, (ident, name, bought) in enumerate(shopping, start=1):
             item, edit, remove = st.columns([5, 1, 1], vertical_alignment="center")
             checkbox_key = f"shopping_bought_{ident}"
             st.session_state[checkbox_key] = bool(bought)
             item.checkbox(
-                name,
+                f"{number}. {name}",
                 key=checkbox_key,
                 on_change=update_shopping_check,
                 args=(ident, checkbox_key),
