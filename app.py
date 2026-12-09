@@ -21,19 +21,60 @@ initialize()
 page = st.radio("Menu", ["Daftar belanja", "Kalkulator swalayan", "Tagihan", "Rekap"], horizontal=True)
 st.button("Perbarui tampilan")
 if page == "Daftar belanja":
-    with st.form("shop", clear_on_submit=True):
+    st.html("""
+        <style>
+        .st-key-shopping_list [data-testid="stHorizontalBlock"] {
+            flex-wrap: nowrap;
+            gap: 0.5rem;
+        }
+        .st-key-shopping_list [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            min-width: 0;
+            width: auto;
+        }
+        .st-key-shopping_list [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+            flex: 1 1 0;
+            overflow-wrap: anywhere;
+        }
+        .st-key-shopping_list [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:not(:first-child) {
+            flex: 0 0 auto;
+        }
+        .st-key-shopping_list .stButton button {
+            padding-inline: 0.625rem;
+            white-space: nowrap;
+        }
+        </style>
+    """)
+    with st.form("shop", clear_on_submit=True, border=False):
         name = st.text_input("Barang", max_chars=100).strip()
-        qty = st.text_input("Jumlah", placeholder="Misalnya 5 kg").strip()
-        if st.form_submit_button("Tambah ke daftar"):
-            if name and qty:
-                write("INSERT INTO shopping(name, qty) VALUES (?,?)", (name, qty))
+        if st.form_submit_button("Tambah barang", type="primary"):
+            if name:
+                write("INSERT INTO shopping(name) VALUES (?)", (name,))
             else:
-                st.warning("Isi nama barang dan jumlahnya.")
-    for ident, name, qty, bought in read("SELECT * FROM shopping ORDER BY bought, id"):
-        st.write(f"{'✓' if bought else '○'} {name} · {qty}")
-        if st.button("Batalkan centang" if bought else "Tandai dibeli", key=f"shop{ident}"):
-            write("UPDATE shopping SET bought=? WHERE id=?", (1-bought, ident))
-            st.rerun()
+                st.warning("Isi nama barang.")
+    shopping = read("SELECT id, name, bought FROM shopping ORDER BY bought, id")
+    with st.container(key="shopping_list", border=bool(shopping)):
+        for ident, name, bought in shopping:
+            item, edit, status = st.columns([5, 1, 2], vertical_alignment="center")
+            item.write(f"{'✓' if bought else '○'} {name}")
+            if edit.button("Edit", key=f"edit_shop_{ident}", help=f"Edit {name}"):
+                st.session_state.shop_edit = ident
+            if status.button("Batal centang" if bought else "Centang", key=f"shop{ident}"):
+                write("UPDATE shopping SET bought=? WHERE id=?", (1-bought, ident))
+                st.rerun()
+            if st.session_state.get("shop_edit") == ident:
+                with st.form(f"shop_edit_{ident}"):
+                    edited_name = st.text_input("Nama barang", value=name, max_chars=100).strip()
+                    save_edit = st.form_submit_button("Simpan perubahan")
+                    cancel_edit = st.form_submit_button("Batal")
+                    if save_edit:
+                        if edited_name:
+                            write("UPDATE shopping SET name=? WHERE id=?", (edited_name, ident))
+                            st.session_state.pop("shop_edit", None)
+                            st.rerun()
+                        st.warning("Isi nama barang.")
+                    if cancel_edit:
+                        st.session_state.pop("shop_edit", None)
+                        st.rerun()
 
 elif page == "Tagihan":
     with st.form("bill", clear_on_submit=True):
